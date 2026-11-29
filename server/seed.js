@@ -22,3 +22,14 @@ async function seed() {
     ]);
 
     const [herbert, tolkien, harari, orwell, martin] = authors;
+
+    await Book.insertMany([
+      { title: 'Dune', author: herbert._id, year: 1965, genre: 'science', read: true, rating: 5, tags: ['sci-fi', 'classic', 'desert'] },
+      { title: 'Dune Messiah', author: herbert._id, year: 1969, genre: 'science', read: false, rating: null, tags: ['sci-fi', 'sequel'] },
+      { title: 'The Hobbit', author: tolkien._id, year: 1937, genre: 'fantasy', read: true, rating: 5, tags: ['adventure', 'dragons'] },
+      { title: 'The Silmarillion', author: tolkien._id, year: 1977, genre: 'fantasy', read: false, rating: null, tags: ['mythology'] },
+      { title: 'Sapiens', author: harari._id, year: 2011, genre: 'history', read: true, rating: 4, tags: ['anthropology', 'history'] },
+      { title: 'Homo Deus', author: harari._id, year: 2015, genre: 'history', read: false, rating: null, tags: [] },
+      { title: '1984', author: orwell._id, year: 1949, genre: 'fiction', read: true, rating: 5, tags: ['dystopia', 'politics'] },
+      { title: 'Clean Code', author: martin._id, year: 2008, genre: 'non-fiction', read: true, rating: 4, tags: ['programming', 'software'] }
+    ]);
