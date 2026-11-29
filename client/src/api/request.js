@@ -18,3 +18,9 @@ if (body !== undefined) {
   }
 
   const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const err = new Error(data.error || `Request failed with status ${response.status}`);
+    err.details = data.details || [];
+    throw err;
+  }
