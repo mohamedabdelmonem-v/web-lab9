@@ -19,3 +19,11 @@ const authorSchema = new mongoose.Schema(
       minlength: [1, 'Author name must be at least 1 character.'],
       maxlength: [100, 'Author name cannot exceed 100 characters.']
     },
+    born: {
+      type: Number,
+      validate: {
+        validator: (v) => v === undefined || v === null || (Number.isInteger(v) && v >= 1000 && v <= currentYear),
+        message: `Birth year must be an integer between 1000 and ${currentYear}.`
+      }
+    }
+  },
