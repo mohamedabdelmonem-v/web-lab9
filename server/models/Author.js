@@ -7,3 +7,8 @@ export function cleanJsonTransform(doc, ret) {
   delete ret.__v;
   return ret;
 }
+
+const currentYear = new Date().getFullYear();
+
+const authorSchema = new mongoose.Schema(
+  {
