@@ -33,3 +33,9 @@ const authorSchema = new mongoose.Schema(
     toJSON: { transform: cleanJsonTransform }
   }
 );
+
+// Case-insensitive unique index on author name
+authorSchema.index({ name: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } });
+
+const Author = mongoose.model('Author', authorSchema);
+export default Author;
