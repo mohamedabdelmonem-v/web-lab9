@@ -38,3 +38,11 @@ const bookSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    rating: {
+      type: Number,
+      default: null,
+      validate: [
+        {
+          validator: (v) => v === null || (Number.isInteger(v) && v >= 1 && v <= 5),
+          message: 'Rating must be an integer from 1 to 5, or null.'
+        },
