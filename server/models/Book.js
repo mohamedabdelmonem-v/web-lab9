@@ -6,3 +6,10 @@ const currentYear = new Date().getFullYear();
 
 const bookSchema = new mongoose.Schema(
   {
+    title: {
+      type: String,
+      required: [true, 'Book title is required.'],
+      trim: true,
+      minlength: [1, 'Title must be at least 1 character.'],
+      maxlength: [100, 'Title cannot exceed 100 characters.']
+    },
