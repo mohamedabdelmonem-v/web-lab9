@@ -5,3 +5,10 @@ export async function apiRequest(endpoint, { method = 'GET', body, signal, inclu
 if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
+
+  const response = await fetch(`${BASE_URL}${endpoint}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal
+  });
