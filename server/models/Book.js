@@ -55,3 +55,20 @@ const bookSchema = new mongoose.Schema(
         }
       ]
     },
+    tags: {
+      type: [
+        {
+          type: String,
+          trim: true,
+          lowercase: true,
+          minlength: [1, 'Each tag must be at least 1 character.'],
+          maxlength: [20, 'Each tag cannot exceed 20 characters.']
+        }
+      ],
+      default: [],
+      validate: {
+        validator: (arr) => Array.isArray(arr) && arr.length <= 5,
+        message: 'A book can have at most 5 tags.'
+      }
+    }
+  },
