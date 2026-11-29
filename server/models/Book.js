@@ -46,3 +46,12 @@ const bookSchema = new mongoose.Schema(
           validator: (v) => v === null || (Number.isInteger(v) && v >= 1 && v <= 5),
           message: 'Rating must be an integer from 1 to 5, or null.'
         },
+        {
+          validator: function (v) {
+            if (v !== null && !this.read) return false;
+            return true;
+          },
+          message: 'A rating is allowed only when read is true.'
+        }
+      ]
+    },
