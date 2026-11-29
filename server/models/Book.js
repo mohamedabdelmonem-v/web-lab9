@@ -72,3 +72,21 @@ const bookSchema = new mongoose.Schema(
       }
     }
   },
+  {
+    timestamps: true,
+    strict: true,
+    toJSON: {
+      transform: (doc, ret) => {
+        cleanJsonTransform(doc, ret);
+        // When populated, keep only { id, name }
+        if (ret.author && typeof ret.author === 'object' && ret.author.name) {
+          ret.author = {
+            id: ret.author.id || ret.author._id?.toString(),
+            name: ret.author.name
+          };
+        }
+        return ret;
+      }
+    }
+  }
+);
