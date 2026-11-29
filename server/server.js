@@ -1,24 +1,19 @@
 import express from 'express';
 import cors from 'cors';
-import { VALID_GENRES, validatePositiveIntId, validateBookPayload } from './validate.js';
-import {
-  getAllBooks,
-  getBookById,
-  isDuplicateBook,
-  createBook,
-  replaceBook,
-  deleteBook
-} from './booksStore.js';
+import mongoose from 'mongoose';
+import Author from './models/Author.js';
+import Book, { VALID_GENRES } from './models/Book.js';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/readinglist';
 
-// Restricted CORS & JSON parser before routes
-app.use(cors({ origin: CLIENT_ORIGIN }));
+// Expose X-Total-Count header to the browser client
+app.use(cors({ origin: CLIENT_ORIGIN, exposedHeaders: ['X-Total-Count'] }));
 app.use(express.json());
 
-// Handle malformed JSON syntax errors cleanly
+// Malformed JSON syntax error handler
 app.use((err, req, res, next) => {
   if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
     return res.status(400).json({ error: 'Malformed JSON in request body.' });
@@ -26,191 +21,370 @@ app.use((err, req, res, next) => {
   next(err);
 });
 
-// GET /api/books with filtering, sorting, and pagination
-app.get('/api/books', async (req, res) => {
-  const allowedParams = ['genre', 'read', 'q', 'sort', 'order', 'limit', 'page'];
-  for (const [key, val] of Object.entries(req.query)) {
-    if (Array.isArray(val)) {
-      return res.status(400).json({ error: `Repeated query parameter: ${key}` });
+// Shared Database Error Translation Helper
+function handleDbError(err, res, next) {
+  if (err.name === 'ValidationError') {
+    const details = Object.values(err.errors).map((e) => e.message);
+    return res.status(400).json({ error: 'Validation failed.', details });
+  }
+  if (err.name === 'CastError') {
+    return res.status(400).json({ error: `Invalid ${err.path}: ${err.value}` });
+  }
+  if (err.code === 11000) {
+    return res.status(409).json({ error: 'Duplicate resource already exists.' });
+  }
+  return next(err);
+}
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// ==================== AUTHORS ROUTES ====================
+
+app.get('/api/authors', async (req, res, next) => {
+  try {
+    const authors = await Author.find().sort({ name: 1 });
+    res.status(200).json(authors);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+app.get('/api/authors/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid author ID format.' });
     }
-    if (!allowedParams.includes(key)) {
-      return res.status(400).json({ error: `Unknown query parameter: ${key}` });
+    const author = await Author.findById(req.params.id);
+    if (!author) return res.status(404).json({ error: 'Author not found.' });
+    res.status(200).json(author);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+app.post('/api/authors', async (req, res, next) => {
+  try {
+    const { name, born } = req.body || {};
+    const author = new Author({ name, born });
+    await author.save();
+    res.status(201).location(`/api/authors/${author.id}`).json(author);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+app.patch('/api/authors/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid author ID format.' });
     }
-  }
+    const author = await Author.findById(req.params.id);
+    if (!author) return res.status(404).json({ error: 'Author not found.' });
 
-  const { genre, read, q, sort = 'id', order = 'asc', limit = '50', page = '1' } = req.query;
+    const { name, born } = req.body || {};
+    if (name !== undefined) author.name = name;
+    if (born !== undefined) author.born = born;
 
-  if (genre !== undefined && !VALID_GENRES.includes(genre)) {
-    return res.status(400).json({ error: 'Invalid genre filter.' });
+    await author.save();
+    res.status(200).json(author);
+  } catch (err) {
+    handleDbError(err, res, next);
   }
-  if (read !== undefined && read !== 'true' && read !== 'false') {
-    return res.status(400).json({ error: 'Read filter must be true or false.' });
-  }
-  if (!['id', 'title', 'author', 'year', 'rating'].includes(sort)) {
-    return res.status(400).json({ error: 'Invalid sort field.' });
-  }
-  if (!['asc', 'desc'].includes(order)) {
-    return res.status(400).json({ error: 'Order must be asc or desc.' });
-  }
+});
 
-  const limitNum = Number(limit);
-  const pageNum = Number(page);
-  if (!/^\d+$/.test(String(limit)) || limitNum < 1 || limitNum > 50) {
-    return res.status(400).json({ error: 'Limit must be an integer between 1 and 50.' });
-  }
-  if (!/^\d+$/.test(String(page)) || pageNum < 1) {
-    return res.status(400).json({ error: 'Page must be a positive integer.' });
-  }
-
-  let results = await getAllBooks();
-
-  if (genre) {
-    results = results.filter((b) => b.genre === genre);
-  }
-  if (read !== undefined) {
-    const readBool = read === 'true';
-    results = results.filter((b) => b.read === readBool);
-  }
-  if (q && q.trim() !== '') {
-    const term = q.trim().toLowerCase();
-    results = results.filter(
-      (b) => b.title.toLowerCase().includes(term) || b.author.toLowerCase().includes(term)
-    );
-  }
-
-  // Sort a shallow copy
-  const sorted = [...results].sort((a, b) => {
-    if (sort === 'rating') {
-      if (a.rating === null && b.rating === null) return 0;
-      if (a.rating === null) return 1; // Unrated books always sort last
-      if (b.rating === null) return -1;
-      return order === 'asc' ? a.rating - b.rating : b.rating - a.rating;
+app.delete('/api/authors/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid author ID format.' });
     }
-    if (sort === 'title' || sort === 'author') {
-      const cmp = a[sort].localeCompare(b[sort]);
-      return order === 'asc' ? cmp : -cmp;
+    const author = await Author.findById(req.params.id);
+    if (!author) return res.status(404).json({ error: 'Author not found.' });
+
+    // Referential integrity check: forbid deleting an author who still has books
+    const bookCount = await Book.countDocuments({ author: author._id });
+    if (bookCount > 0) {
+      return res.status(409).json({ error: 'Cannot delete author who still has books.' });
     }
-    const diff = a[sort] - b[sort];
-    return order === 'asc' ? diff : -diff;
-  });
 
-  const startIndex = (pageNum - 1) * limitNum;
-  const paginated = sorted.slice(startIndex, startIndex + limitNum);
-
-  res.status(200).json(paginated);
-});
-
-// GET /api/books/:id
-app.get('/api/books/:id', async (req, res) => {
-  const id = validatePositiveIntId(req.params.id);
-  if (!id) return res.status(400).json({ error: 'Book ID must be a positive integer.' });
-
-  const book = await getBookById(id);
-  if (!book) return res.status(404).json({ error: 'Book not found.' });
-
-  res.status(200).json(book);
-});
-
-// POST /api/books
-app.post('/api/books', async (req, res) => {
-  const { error, data } = validateBookPayload(req.body, false);
-  if (error) return res.status(400).json({ error });
-
-  if (await isDuplicateBook(data.title, data.author)) {
-    return res.status(409).json({ error: 'A book with the same title and author already exists.' });
+    await author.deleteOne();
+    res.status(204).end();
+  } catch (err) {
+    handleDbError(err, res, next);
   }
-
-  const created = await createBook(data);
-  res.status(201).location(`/api/books/${created.id}`).json(created);
 });
 
-// PUT /api/books/:id
-app.put('/api/books/:id', async (req, res) => {
-  const id = validatePositiveIntId(req.params.id);
-  if (!id) return res.status(400).json({ error: 'Book ID must be a positive integer.' });
+// ==================== BOOKS ROUTES ====================
 
-  const existing = await getBookById(id);
-  if (!existing) return res.status(404).json({ error: 'Book not found.' });
+app.get('/api/books', async (req, res, next) => {
+  try {
+    const allowedParams = ['genre', 'read', 'author', 'tag', 'q', 'sort', 'order', 'limit', 'page'];
+    for (const [key, val] of Object.entries(req.query)) {
+      if (Array.isArray(val)) {
+        return res.status(400).json({ error: `Repeated query parameter: ${key}` });
+      }
+      if (!allowedParams.includes(key)) {
+        return res.status(400).json({ error: `Unknown query parameter: ${key}` });
+      }
+    }
 
-  const { error, data } = validateBookPayload(req.body, false);
-  if (error) return res.status(400).json({ error });
+    const { genre, read, author, tag, q, sort = 'createdAt', order = 'asc', limit = '10', page = '1' } = req.query;
 
-  if (await isDuplicateBook(data.title, data.author, id)) {
-    return res.status(409).json({ error: 'Another book with the same title and author already exists.' });
+    const filter = {};
+
+    if (genre !== undefined) {
+      if (!VALID_GENRES.includes(genre)) {
+        return res.status(400).json({ error: 'Invalid genre value.' });
+      }
+      filter.genre = genre;
+    }
+
+    if (read !== undefined) {
+      if (read !== 'true' && read !== 'false') {
+        return res.status(400).json({ error: 'Read parameter must be true or false.' });
+      }
+      filter.read = read === 'true';
+    }
+
+    if (author !== undefined) {
+      if (!mongoose.isObjectIdOrHexString(author)) {
+        return res.status(400).json({ error: 'Invalid author ID filter.' });
+      }
+      filter.author = author;
+    }
+
+    if (tag !== undefined) {
+      if (typeof tag !== 'string' || tag.trim() === '') {
+        return res.status(400).json({ error: 'Invalid tag filter.' });
+      }
+      filter.tags = tag.trim().toLowerCase();
+    }
+
+    if (q !== undefined && q.trim() !== '') {
+      filter.title = { $regex: escapeRegex(q.trim()), $options: 'i' };
+    }
+
+    if (!['title', 'year', 'rating', 'createdAt'].includes(sort)) {
+      return res.status(400).json({ error: 'Invalid sort field.' });
+    }
+    if (!['asc', 'desc'].includes(order)) {
+      return res.status(400).json({ error: 'Order must be asc or desc.' });
+    }
+
+    const limitNum = Number(limit);
+    const pageNum = Number(page);
+    if (!/^\d+$/.test(String(limit)) || limitNum < 1 || limitNum > 50) {
+      return res.status(400).json({ error: 'Limit must be an integer between 1 and 50.' });
+    }
+    if (!/^\d+$/.test(String(page)) || pageNum < 1) {
+      return res.status(400).json({ error: 'Page must be a positive integer.' });
+    }
+
+    const sortDir = order === 'asc' ? 1 : -1;
+    const skip = (pageNum - 1) * limitNum;
+
+    const [books, totalCount] = await Promise.all([
+      Book.find(filter)
+        .sort({ [sort]: sortDir, _id: 1 })
+        .skip(skip)
+        .limit(limitNum)
+        .populate('author', 'name'),
+      Book.countDocuments(filter)
+    ]);
+
+    res.set('X-Total-Count', String(totalCount));
+    res.status(200).json(books);
+  } catch (err) {
+    handleDbError(err, res, next);
   }
-
-  const updated = await replaceBook(id, data);
-  res.status(200).json(updated);
 });
 
-// PATCH /api/books/:id
-app.patch('/api/books/:id', async (req, res) => {
-  const id = validatePositiveIntId(req.params.id);
-  if (!id) return res.status(400).json({ error: 'Book ID must be a positive integer.' });
-
-  const existing = await getBookById(id);
-  if (!existing) return res.status(404).json({ error: 'Book not found.' });
-
-  const { error, data } = validateBookPayload(req.body, true, existing);
-  if (error) return res.status(400).json({ error });
-
-  if (await isDuplicateBook(data.title, data.author, id)) {
-    return res.status(409).json({ error: 'Another book with the same title and author already exists.' });
+app.get('/api/books/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid book ID format.' });
+    }
+    const book = await Book.findById(req.params.id).populate('author', 'name');
+    if (!book) return res.status(404).json({ error: 'Book not found.' });
+    res.status(200).json(book);
+  } catch (err) {
+    handleDbError(err, res, next);
   }
-
-  const updated = await replaceBook(id, data);
-  res.status(200).json(updated);
 });
 
-// DELETE /api/books/:id
-app.delete('/api/books/:id', async (req, res) => {
-  const id = validatePositiveIntId(req.params.id);
-  if (!id) return res.status(400).json({ error: 'Book ID must be a positive integer.' });
+app.post('/api/books', async (req, res, next) => {
+  try {
+    const { title, author, year, genre, read, rating, tags } = req.body || {};
 
-  const deleted = await deleteBook(id);
-  if (!deleted) return res.status(404).json({ error: 'Book not found.' });
+    if (!author || !mongoose.isObjectIdOrHexString(author)) {
+      return res.status(400).json({ error: 'A valid existing author ID is required.' });
+    }
+    const authorExists = await Author.exists({ _id: author });
+    if (!authorExists) {
+      return res.status(400).json({ error: 'Referenced author does not exist.' });
+    }
 
-  res.status(204).end();
+    const book = new Book({ title, author, year, genre, read, rating, tags });
+    await book.save();
+    await book.populate('author', 'name');
+
+    res.status(201).location(`/api/books/${book.id}`).json(book);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
 });
 
-// GET /api/stats
-app.get('/api/stats', async (req, res) => {
-  const all = await getAllBooks();
-  const total = all.length;
-  const readCount = all.filter((b) => b.read).length;
-  const unreadCount = total - readCount;
+app.put('/api/books/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid book ID format.' });
+    }
+    const book = await Book.findById(req.params.id);
+    if (!book) return res.status(404).json({ error: 'Book not found.' });
 
-  const ratedBooks = all.filter((b) => b.rating !== null);
-  const averageRating =
-    ratedBooks.length > 0
-      ? Number((ratedBooks.reduce((sum, b) => sum + b.rating, 0) / ratedBooks.length).toFixed(2))
-      : null;
+    const { title, author, year, genre, read, rating, tags } = req.body || {};
 
-  const byGenre = all.reduce((acc, b) => {
-    acc[b.genre] = (acc[b.genre] || 0) + 1;
-    return acc;
-  }, {});
+    if (!author || !mongoose.isObjectIdOrHexString(author)) {
+      return res.status(400).json({ error: 'A valid existing author ID is required.' });
+    }
+    const authorExists = await Author.exists({ _id: author });
+    if (!authorExists) {
+      return res.status(400).json({ error: 'Referenced author does not exist.' });
+    }
 
-  res.status(200).json({
-    total,
-    read: readCount,
-    unread: unreadCount,
-    averageRating,
-    byGenre
-  });
+    // Complete replacement: omitted optional fields return to schema defaults
+    book.title = title;
+    book.author = author;
+    book.year = year;
+    book.genre = genre !== undefined ? genre : 'other';
+    book.read = read !== undefined ? read : false;
+    book.rating = rating !== undefined ? rating : null;
+    book.tags = tags !== undefined ? tags : [];
+
+    await book.save();
+    await book.populate('author', 'name');
+
+    res.status(200).json(book);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
 });
 
-// 404 Fallback under /api (Express 5 compatible)
+app.patch('/api/books/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid book ID format.' });
+    }
+    const book = await Book.findById(req.params.id);
+    if (!book) return res.status(404).json({ error: 'Book not found.' });
+
+    const { title, author, year, genre, read, rating, tags } = req.body || {};
+
+    if (author !== undefined) {
+      if (!mongoose.isObjectIdOrHexString(author)) {
+        return res.status(400).json({ error: 'Invalid author ID format.' });
+      }
+      const authorExists = await Author.exists({ _id: author });
+      if (!authorExists) {
+        return res.status(400).json({ error: 'Referenced author does not exist.' });
+      }
+      book.author = author;
+    }
+
+    if (title !== undefined) book.title = title;
+    if (year !== undefined) book.year = year;
+    if (genre !== undefined) book.genre = genre;
+    if (read !== undefined) book.read = read;
+    if (rating !== undefined) book.rating = rating;
+    if (tags !== undefined) book.tags = tags;
+
+    await book.save();
+    await book.populate('author', 'name');
+
+    res.status(200).json(book);
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+app.delete('/api/books/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid book ID format.' });
+    }
+    const book = await Book.findByIdAndDelete(req.params.id);
+    if (!book) return res.status(404).json({ error: 'Book not found.' });
+    res.status(204).end();
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+// ==================== STATISTICS ROUTE ====================
+
+app.get('/api/stats', async (req, res, next) => {
+  try {
+    const [summary, genreGroups] = await Promise.all([
+      Book.aggregate([
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            read: { $sum: { $cond: ['$read', 1, 0] } },
+            averageRating: { $avg: '$rating' }
+          }
+        }
+      ]),
+      Book.aggregate([
+        { $group: { _id: '$genre', count: { $sum: 1 } } }
+      ])
+    ]);
+
+    const statsObj = summary[0] || { total: 0, read: 0, averageRating: null };
+    const byGenre = {};
+    for (const g of genreGroups) {
+      byGenre[g._id] = g.count;
+    }
+
+    res.status(200).json({
+      total: statsObj.total,
+      read: statsObj.read,
+      unread: statsObj.total - statsObj.read,
+      averageRating: statsObj.averageRating !== null ? Number(statsObj.averageRating.toFixed(2)) : null,
+      byGenre
+    });
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+// 404 Fallback under /api
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
-// Central Error-Handling Middleware (4 parameters)
+// Four-parameter central error-handling middleware
 app.use((err, req, res, next) => {
   console.error('Unhandled server error:', err);
   res.status(500).json({ error: 'Something went wrong' });
 });
 
-app.listen(PORT, () => {
-  console.log(`Server listening on http://localhost:${PORT} (Allowed origin: ${CLIENT_ORIGIN})`);
-});
+// Connect to MongoDB & initialize indexes before listening
+async function startServer() {
+  try {
+    await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+    await Author.init();
+    await Book.init();
+    console.log('Connected to MongoDB and initialized indexes.');
+
+    app.listen(PORT, () => {
+      console.log(`Server running at http://localhost:${PORT} (CORS origin: ${CLIENT_ORIGIN})`);
+    });
+  } catch (err) {
+    console.error('Failed to connect to MongoDB:', err.message);
+    process.exit(1);
+  }
+}
+
+startServer();
