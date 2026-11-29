@@ -27,3 +27,9 @@ const authorSchema = new mongoose.Schema(
       }
     }
   },
+  {
+    timestamps: true,
+    strict: true,
+    toJSON: { transform: cleanJsonTransform }
+  }
+);
