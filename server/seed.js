@@ -33,3 +33,14 @@ async function seed() {
       { title: '1984', author: orwell._id, year: 1949, genre: 'fiction', read: true, rating: 5, tags: ['dystopia', 'politics'] },
       { title: 'Clean Code', author: martin._id, year: 2008, genre: 'non-fiction', read: true, rating: 4, tags: ['programming', 'software'] }
     ]);
+
+    console.log('Database seeded successfully with 5 authors and 8 books.');
+  } catch (err) {
+    console.error('Seeding failed:', err);
+    process.exitCode = 1;
+  } finally {
+    await mongoose.disconnect();
+  }
+}
+
+seed();
