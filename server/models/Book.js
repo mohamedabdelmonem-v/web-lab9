@@ -25,3 +25,12 @@ const bookSchema = new mongoose.Schema(
         validator: (v) => Number.isInteger(v) && v >= 1000 && v <= currentYear,
         message: `Year must be an integer between 1000 and ${currentYear}.`
       }
+      },
+    genre: {
+      type: String,
+      enum: {
+        values: VALID_GENRES,
+        message: `Genre must be one of: ${VALID_GENRES.join(', ')}.`
+      },
+      default: 'other'
+    },
