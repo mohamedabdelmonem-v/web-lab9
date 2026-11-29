@@ -24,3 +24,10 @@ if (body !== undefined) {
     err.details = data.details || [];
     throw err;
   }
+
+  if (includeHeaders) {
+    return { data, headers: response.headers };
+  }
+
+  return data;
+}
