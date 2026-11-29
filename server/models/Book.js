@@ -34,3 +34,7 @@ const bookSchema = new mongoose.Schema(
       },
       default: 'other'
     },
+    read: {
+      type: Boolean,
+      default: false
+    },
