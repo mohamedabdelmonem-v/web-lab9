@@ -6,6 +6,11 @@ const currentYear = new Date().getFullYear();
 
 const bookSchema = new mongoose.Schema(
   {
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: [true, 'Book owner is required.']
+    },
     title: {
       type: String,
       required: [true, 'Book title is required.'],
@@ -79,7 +84,12 @@ const bookSchema = new mongoose.Schema(
       transform: (doc, ret) => {
         cleanJsonTransform(doc, ret);
         // When populated, keep only { id, name }
-        if (ret.author && typeof ret.author === 'object' && ret.author.name) {
+        if (ret.owner && typeof ret.owner === 'object' && ret.owner._id) {
+          ret.owner =ret.owner._id.toString();
+        }else if (ret.owner) {
+          ret.owner = ret.owner.toString();
+        }
+            if (ret.author && typeof ret.author === 'object' && ret.author.name) {
           ret.author = {
             id: ret.author.id || ret.author._id?.toString(),
             name: ret.author.name
@@ -91,9 +101,9 @@ const bookSchema = new mongoose.Schema(
   }
 );
 
-// Compound unique index: case-insensitive title + author
+// Unique per owner: case-insensitive title + author + owner
 bookSchema.index(
-  { title: 1, author: 1 },
+  { owner: 1, title: 1, author: 1 },
   { unique: true, collation: { locale: 'en', strength: 2 } }
 );
 
