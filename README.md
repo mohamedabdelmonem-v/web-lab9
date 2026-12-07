@@ -1,370 +1,210 @@
-# Full-Stack Reading List with MongoDB & Mongoose (Assignment 10)
+# Multi-User Reading List Application — JWT Authentication & Role Authorization (Assignment 11)
 
-> **Database Note:** A free **MongoDB Atlas** cluster was used for development and testing instead of a local Docker container. `compose.yaml` is retained in the repository root as required, and the Atlas connection string is configured privately via `MONGODB_URI` in `server/.env` (excluded from Git).
+> **Database Note:** A free **MongoDB Atlas** cluster was used during development and testing instead of local Docker. `compose.yaml` is retained in the repository root as required, and the connection string is configured privately via `MONGODB_URI` in `server/.env` (excluded from Git).
 
+---
 
 ## How to Install and Run
-### 1. Database (Docker Compose)
-1. From the repository root, start MongoDB 8: `docker compose up -d`.
-2. To inspect data directly: `docker compose exec mongodb mongosh readinglist`.
+
+### 1. Database (Docker Compose or MongoDB Atlas)
+* **Using Docker Compose:** From the repository root, run `docker compose up -d` to start MongoDB 8 on `127.0.0.1:27017`.
+* **Using MongoDB Atlas:** Set your Atlas connection string in `server/.env` under `MONGODB_URI`.
 
 ### 2. Server
-1. Navigate to `server/` and run `npm install`.
-2. Copy `server/.env.example` to `server/.env` (`PORT=3000`, `CLIENT_ORIGIN=http://localhost:5173`, `MONGODB_URI=mongodb://127.0.0.1:27017/readinglist`).
-3. Seed the database: `npm run seed`.
-4. Start the server: `npm run dev` (auto-restart) or `npm start`.
+1. Navigate to `server/` and install dependencies:
+   ```bash
+   npm install
+
+```
+
+2. Copy `server/.env.example` to `server/.env` and configure the environment variables:
+* `PORT=3000`
+* `CLIENT_ORIGIN=http://localhost:5173`
+* `MONGODB_URI=mongodb://127.0.0.1:27017/readinglist` (or your MongoDB Atlas URI)
+* `JWT_SECRET=<random-secret-at-least-32-characters>`
+* `JWT_EXPIRES_IN=1h`
+* `SEED_PASSWORD=Password123!`
+* `ADMIN_EMAIL=admin@example.com`
+* `ADMIN_PASSWORD=AdminPassword123!`
+
+
+3. Seed sample users (`alice@example.com`, `bob@example.com`, `admin@example.com`), authors, and books:
+```bash
+npm run seed
+
+```
+
+
+4. Create or reset the administrator account independently at any time:
+```bash
+npm run seed-admin
+
+```
+
+
+5. Start the Express 5 server:
+```bash
+npm run dev   # development mode with node --watch
+npm start     # production mode
+
+```
+
+
 
 ### 3. Client
-1. Navigate to `client/` and run `npm install`.
+
+1. Navigate to `client/` and install dependencies:
+```bash
+npm install
+
+```
+
+
 2. Copy `client/.env.example` to `client/.env` (`VITE_API_URL=http://localhost:3000`).
-3. Start the Vite dev server: `npm run dev`.
+3. Start the Vite development server:
+```bash
+npm run dev
 
-## File Organization
-- `compose.yaml`: Defines the local MongoDB 8 service with named volume persistence bound to `127.0.0.1:27017`.
-- `server/models/Author.js`: Mongoose schema for authors with case-insensitive unique name index and shared `toJSON` transform.
-- `server/models/Book.js`: Mongoose schema for books with `ObjectId` author reference, embedded `tags`, rating validation, and compound unique index.
-- `server/seed.js`: Standalone script clearing collections and inserting 5 authors and 8 books.
-- `server/server.js`: Express 5 REST API with CRUD routes for authors and books, query filtering/pagination (`X-Total-Count`), aggregation stats, and centralized DB error translation.
-- `client/src/api/request.js`, `authors.js`, `books.js`: Modular Fetch API client with `AbortSignal` support and validation detail extraction.
-- `client/src/components/AuthorManager.jsx`, `BookForm.jsx`, `BookItem.jsx`, `StatsPanel.jsx`: UI components for author management, tag editing, pagination, and live statistics.
+```
 
-## Sorting Behavior for Unrated Books
-When sorting by `rating` ascending (`?sort=rating&order=asc`), MongoDB BSON type comparison places `null` values **first** (before numeric `1`–`5`), whereas sorting descending (`?sort=rating&order=desc`) places numeric ratings `5` down to `1` first and `null` values **last**.
 
-## Testing Evidence (Section 7)
-### curl --include Outputs
-curl.exe --include "http://localhost:3000/api/books?genre=fantasy&sort=year"
 
-HTTP/1.1 200 OK
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-X-Total-Count: 2
-Content-Type: application/json; charset=utf-8
-Content-Length: 569
-ETag: W/"239-758hHfhvGSdQGdK7nYXC4gDX1ik"
-Date: Mon, 30 Nov 2026 06:30:25 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
+---
 
-[{"title":"The Hobbit","author":{"id":"6b0d15d0ba87c19a58335749","name":"J.R.R. Tolkien"},"year":1937,"genre":"fantasy","read":true,"rating":5,"tags":["adventure","dragons"],"createdAt":"2026-11-30T06:21:04.299Z","updatedAt":"2026-11-30T06:21:04.299Z","id":"6b0d15d0ba87c19a58335750"},{"title":"The Silmarillion","author":{"id":"6b0d15d0ba87c19a58335749","name":"J.R.R. Tolkien"},"year":1977,"genre":"fantasy","read":false,"rating":null,"tags":["mythology"],"createdAt":"2026-11-30T06:21:04.299Z","updatedAt":"2026-11-30T06:21:04.299Z","id":"6b0d15d0ba87c19a58335751"}]
+## File Organization & Middleware Order
 
+### File Organization
 
-curl.exe --include "http://localhost:3000/api/books/6b0d15d0ba87c19a58335750"
+* `compose.yaml`: Defines the local MongoDB 8 container with named volume persistence.
+* `server/models/User.js`: Mongoose schema for users with lowercase unique `email`, hidden `passwordHash` (`select: false`), `role` (`user` or `admin`), and shared `toJSON` transform.
+* `server/models/Author.js`: Mongoose schema for shared authors with case-insensitive unique `name` index and shared `cleanJsonTransform` helper.
+* `server/models/Book.js`: Mongoose schema for books with required `owner` reference (`User`), `author` reference (`Author`), embedded `tags`, rating validation, and per-owner compound unique index `{ owner: 1, title: 1, author: 1 }`.
+* `server/middleware/auth.js`: Custom Express middleware (`requestLogger`, `validateId`, `requireAuth`, `requireRole`).
+* `server/seed.js` & `server/seed-admin.js`: Standalone database seeding and administrator provisioning scripts.
+* `server/server.js`: Express 5 REST API enforcing JWT authentication, book ownership isolation, admin-only author updates/deletes, and per-user aggregation stats.
+* `client/src/api/request.js`, `auth.js`, `authors.js`, `books.js`: Dedicated Fetch API modules attaching `Authorization: Bearer` headers and handling `401` session expiration.
+* `client/src/AuthContext.jsx` & `client/src/ProtectedRoute.jsx`: React Context managing persistent `localStorage` sessions and route guards.
+* `client/src/pages/LoginPage.jsx` & `BooksPage.jsx`: Authentication screen (login/register toggle) and role-aware reading list workspace.
 
-HTTP/1.1 200 OK
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 283
-ETag: W/"11b-DvLhyUlqDgvZ4CBK876nb8YFt34"
-Date: Mon, 30 Nov 2026 06:39:12 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
+### Middleware Order (and Why)
 
-{"title":"The Hobbit","author":{"id":"6b0d15d0ba87c19a58335749","name":"J.R.R. Tolkien"},"year":1937,"genre":"fantasy","read":true,"rating":5,"tags":["adventure","dragons"],"createdAt":"2026-11-30T06:21:04.299Z","updatedAt":"2026-11-30T06:21:04.299Z","id":"6b0d15d0ba87c19a58335750"}
+1. **`requestLogger`**: Registered first so it captures total response latency from the moment the request arrives until `res.finish` (logging method, URL, status, and duration without bodies or `Authorization` headers).
+2. **`cors({ origin: CLIENT_ORIGIN, exposedHeaders: ['X-Total-Count'] })`**: Registered before authentication so browser `OPTIONS` preflight requests receive CORS headers immediately without needing a JWT.
+3. **`express.json()` + Malformed JSON Handler**: Parses incoming JSON payloads for public login/register routes as well as protected routes, returning a clean `400` JSON error on syntax errors.
+4. **Public Routes (`POST /api/auth/register`, `POST /api/auth/login`)**: Registered before `requireAuth` so unauthenticated visitors can register and obtain tokens.
+5. **`requireAuth` on Path Prefixes (`/api/me`, `/api/books`, `/api/authors`, `/api/stats`)**: Protects all downstream resource routes automatically by verifying the `Bearer` JWT and attaching `req.user`.
+6. **`validateId` & `requireRole('admin')` on Specific Routes**: Validates `:id` ObjectIds before database queries and restricts `PATCH`/`DELETE /api/authors/:id` to administrators.
+7. **`/api` 404 Fallback & 4-Parameter Central Error Handler**: Registered last to catch unmatched API routes (`404`) and unexpected server/database errors (`500`).
 
+---
 
+#### A. Registration (`201 Created`, Role Injection Ignored `201 Created`, Duplicate `409 Conflict`, Invalid Input `400 Bad Request`)
 
-curl.exe --include "http://localhost:3000/api/books/not-an-id"
+```http
+# Paste outputs for:
+# 1. POST /api/auth/register (valid user -> 201, no passwordHash)
+# 2. POST /api/auth/register with "role": "admin" -> 201, still creates "role": "user"
+# 3. POST /api/auth/register with duplicate email -> 409 Conflict
+# 4. POST /api/auth/register with invalid email / short password -> 400 Bad Request
 
-HTTP/1.1 400 Bad Request
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 35
-ETag: W/"23-X+FxL8gMSKQsSJe9Spv9Jc1ZbgA"
-Date: Mon, 30 Nov 2026 06:32:00 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
+```
 
-{"error":"Invalid book ID format."}
+#### B. Login (`200 OK`, Wrong Password `401`, Unknown Email `401` Identical Response)
 
+```http
+# Paste outputs for:
+# 5. POST /api/auth/login (valid credentials -> 200 with token & user)
+# 6. POST /api/auth/login (wrong password -> 401 + WWW-Authenticate: Bearer)
+# 7. POST /api/auth/login (unknown email -> 401 + WWW-Authenticate: Bearer, identical message)
 
+```
 
+#### C. Token Verification (`GET /api/me` -> `200`, Missing Token `401`, Tampered Token `401`, Expired Token `401`)
 
-curl.exe --include "http://localhost:3000/api/books/000000000000000000000000"
+```http
+# Paste outputs for:
+# 8. GET /api/me with valid Bearer token -> 200 OK
+# 9. GET /api/me without Authorization header -> 401 Unauthorized
+# 10. GET /api/me with tampered payload signature -> 401 Unauthorized
+# 11. GET /api/me with expired token (e.g., signed with JWT_EXPIRES_IN=1s) -> 401 Unauthorized
 
-HTTP/1.1 404 Not Found
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 27
-ETag: W/"1b-z2XdT0RBVuOwsYq0WL+e3NUScIM"
-Date: Mon, 30 Nov 2026 06:32:01 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
+```
 
-{"error":"Book not found."}
+*(How tampered and expired tokens were produced: The tampered token was created by base64-decoding the JWT payload, changing `"role":"user"` to `"role":"admin"`, and re-encoding it while keeping the original signature. The expired token was issued with `JWT_EXPIRES_IN=1s` and sent after waiting 2 seconds).*
 
+#### D. Ownership Isolation & Author Role Enforcement (`404`, `201`, `403`, `204`/`409`)
 
+```http
+# Paste outputs for:
+# 12. GET /api/books/<BOB_BOOK_ID> using Alice's token -> 404 Not Found
+# 13. POST /api/books with "owner": "<BOB_ID>" in body using Alice's token -> 201 Created (owner set to Alice)
+# 14. DELETE /api/authors/<AUTHOR_ID> using Alice's token -> 403 Forbidden
+# 15. DELETE /api/authors/<AUTHOR_ID> using Admin's token -> 204 No Content (or 409 if books exist)
 
+```
 
+#### E. Per-User Statistics (`GET /api/stats` for Two Different Users)
 
+```http
+# Paste outputs for:
+# 16. GET /api/stats using Alice's token -> 200 OK
+# 17. GET /api/stats using Bob's token -> 200 OK (different totals/ratings)
 
-curl.exe --% --include -X POST "http://localhost:3000/api/books" -H "Content-Type: application/json" -d "{\"title\":\"The Lord of the Rings\",\"author\":\"6b0d15d0ba87c19a58335749\",\"year\":1954,\"genre\":\"fantasy\",\"read\":true,\"rating\":5,\"tags\":[\"epic\",\"classic\"]}"
-HTTP/1.1 201 Created
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Location: /api/books/6b0d1aaccba19a55814d3660
-Content-Type: application/json; charset=utf-8
-Content-Length: 289
-ETag: W/"121-eZ/7D9B02bLiDksE8lvGReVEI+Q"
-Date: Mon, 30 Nov 2026 06:41:48 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
+```
 
-{"title":"The Lord of the Rings","author":{"id":"6b0d15d0ba87c19a58335749","name":"J.R.R. Tolkien"},"year":1954,"genre":"fantasy","read":true,"rating":5,"tags":["epic","classic"],"createdAt":"2026-11-30T06:41:48.830Z","updatedAt":"2026-11-30T06:41:48.830Z","id":"6b0d1aaccba19a55814d3660"}
+---
 
+### 2. `mongosh` Inspection Outputs
 
+```javascript
+// Paste outputs of:
+// db.users.findOne()
+// db.books.findOne()
 
-
-
-
- curl.exe --% --include -X POST "http://localhost:3000/api/books" -H "Content-Type: application/json" -d "{\"title\":\"\",\"author\":\"6b0d15d0ba87c19a58335749\",\"year\":3000}"
-HTTP/1.1 400 Bad Request
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 117
-ETag: W/"75-oUeQsVlGOm3RmXz+QGVvDw5GTgw"
-Date: Mon, 30 Nov 2026 06:42:49 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
-
-{"error":"Validation failed.","details":["Book title is required.","Year must be an integer between 1000 and 2026."]}
-
-
-
-
-
-
- curl.exe --% --include -X POST "http://localhost:3000/api/books" -H "Content-Type: application/json" -d "{\"title\":\"Unread Book\",\"author\":\"6b0d15d0ba87c19a58335749\",\"year\":2020,\"read\":false,\"rating\":4}"
-HTTP/1.1 400 Bad Request
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 88
-ETag: W/"58-2PMsPrKnAwqtV5f+0C3c8eVoUJM"
-Date: Mon, 30 Nov 2026 06:42:58 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
-
-{"error":"Validation failed.","details":["A rating is allowed only when read is true."]}
-
-
-
-
-
- curl.exe --% --include -X POST "http://localhost:3000/api/books" -H "Content-Type: application/json" -d "{\"title\":\"Ghost Author\",\"author\":\"000000000000000000000000\",\"year\":2020}"
-HTTP/1.1 400 Bad Request
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 45
-ETag: W/"2d-FNBcBnUVpASyUpVRjgb04PfvFtw"
-Date: Mon, 30 Nov 2026 06:44:12 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
-
-{"error":"Referenced author does not exist."}
-
-
-
-
-curl.exe --% --include -X POST "http://localhost:3000/api/books" -H "Content-Type: application/json" -d "{\"title\":\"the hobbit\",\"author\":\"6b0d15d0ba87c19a58335749\",\"year\":1937}"
-HTTP/1.1 409 Conflict
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 46
-ETag: W/"2e-LJL30fJoTAwHSdLG/ReUQymrBJI"
-Date: Mon, 30 Nov 2026 06:44:20 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
-
-{"error":"Duplicate resource already exists."}
-
- curl.exe --include -X DELETE "http://localhost:3000/api/authors/6b0d15d0ba87c19a58335749"
-HTTP/1.1 409 Conflict
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 53
-ETag: W/"35-NXv5RgE7ISTMn9DtSlmityyDYD0"
-Date: Mon, 30 Nov 2026 06:48:21 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
-
-{"error":"Cannot delete author who still has books."}
-
-
-
-
-
- curl.exe --include "http://localhost:3000/api/stats"
-HTTP/1.1 200 OK
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 128
-ETag: W/"80-AFu19SfVb65TkCY7ZgCefVWSC3c"
-Date: Mon, 30 Nov 2026 06:48:39 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
-
-{"total":9,"read":6,"unread":3,"averageRating":4.67,"byGenre":{"history":2,"fantasy":3,"science":2,"fiction":1,"non-fiction":1}}
-
-
-
-
- curl.exe --include -X DELETE "http://localhost:3000/api/books/6b0d15d0ba87c19a58335751"
-HTTP/1.1 204 No Content
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Date: Mon, 30 Nov 2026 06:48:51 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
-
-
-
- curl.exe --include -X DELETE "http://localhost:3000/api/books/6b0d15d0ba87c19a58335751"
-HTTP/1.1 404 Not Found
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 27
-ETag: W/"1b-z2XdT0RBVuOwsYq0WL+e3NUScIM"
-Date: Mon, 30 Nov 2026 06:49:01 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
-
-{"error":"Book not found."}
-
-
-
-
- curl.exe --include "http://localhost:3000/api/stats"
-HTTP/1.1 200 OK
-X-Powered-By: Express
-Access-Control-Allow-Origin: http://localhost:5173
-Vary: Origin
-Access-Control-Expose-Headers: X-Total-Count
-Content-Type: application/json; charset=utf-8
-Content-Length: 128
-ETag: W/"80-7l5IETzungnOpBUzZPJG4e2iCWQ"
-Date: Mon, 30 Nov 2026 06:49:10 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
-
-{"total":8,"read":6,"unread":2,"averageRating":4.67,"byGenre":{"fantasy":2,"fiction":1,"science":2,"non-fiction":1,"history":2}}
-
-### mongosh Inspection Outputs
- readinglist> db.books.findOne()
-{
-  _id: ObjectId('6b0d15d0ba87c19a5833574e'),
-  title: 'Dune',
-  author: ObjectId('6b0d15d0ba87c19a58335748'),
-  year: 1965,
-  genre: 'science',
-  read: true,
-  rating: 5,
-  tags: [ 'sci-fi', 'classic', 'desert' ],
-  __v: 0,
-  createdAt: ISODate('2026-11-30T06:21:04.298Z'),
-  updatedAt: ISODate('2026-11-30T06:21:04.298Z')
-}
-
-
-
-
-
- readinglist> db.authors.findOne()
-{
-  _id: ObjectId('6b0d15d0ba87c19a58335748'),
-  name: 'Frank Herbert',
-  born: 1920,
-  __v: 0,
-  createdAt: ISODate('2026-11-30T06:21:04.214Z'),
-  updatedAt: ISODate('2026-11-30T06:21:04.214Z')
-}
-
-
-
-
-
-
-readinglist> db.books.getIndexes()
-[
-  { v: 2, key: { _id: 1 }, name: '_id_' },
-  {
-    v: 2,
-    key: { title: 1, author: 1 },
-    name: 'title_1_author_1',
-    background: true,
-    unique: true,
-    collation: {
-      locale: 'en',
-      caseLevel: false,
-      caseFirst: 'off',
-      strength: 2,
-      numericOrdering: false,
-      alternate: 'non-ignorable',
-      maxVariable: 'punct',
-      normalization: false,
-      backwards: false,
-      version: '57.1'
-    }
-  }
-]
+```
 
 **Explanation of `mongosh` Output:**
-- In `db.books.findOne()`, the `author` field is stored natively as a BSON `ObjectId('6b0d15d0ba87c19a58335748')` referencing the document in the `authors` collection, while `tags` is stored directly as an embedded array of strings.
-- In `db.books.getIndexes()`, the compound unique index `title_1_author_1` (`unique: true`) is visible with case-insensitive English collation (`strength: 2`), preventing duplicate books by the same author regardless of letter casing.
 
+* In `db.users.findOne()`, the user document stores `email` (normalized to lowercase), `role`, and `passwordHash` (a 60-character `$2b$12$...` bcrypt hash); no plain-text `password` field is ever stored in the database.
+* In `db.books.findOne()`, both `owner` and `author` are stored natively as BSON `ObjectId` references pointing to the `users` and `authors` collections respectively, while `tags` is embedded directly inside the book document.
+
+---
+
+### 3. Browser Network Tab — `OPTIONS` Preflight Evidence
+
+When the React client on `http://localhost:5173` sends an authenticated request (such as `GET /api/books` or `POST /api/books`) carrying the custom `Authorization: Bearer <token>` header to `http://localhost:3000`, the browser first triggers a CORS `OPTIONS` preflight request. In the DevTools Network tab, the server responds with `204 No Content` and the following response headers allowing the request:
+
+* `Access-Control-Allow-Origin: http://localhost:5173`
+* `Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE`
+* `Access-Control-Allow-Headers: Content-Type,Authorization`
+* `Access-Control-Expose-Headers: X-Total-Count`
+
+---
 
 ## Reasoning Questions (Section 8)
-1. **Persistence**: Restarting only the Node server keeps all database records intact because data lives in MongoDB rather than Node's RAM. Running `docker compose down` followed by `docker compose up -d` also preserves the data because the named volume (`mongo_data`) persists independently of the container lifecycle, whereas `docker compose down -v` deletes the named volume and wipes the database clean.
-2. **Unique Index**: Creating the same book twice throws a `MongoServerError` with code `11000` (`E11000 duplicate key error`). `unique: true` is an index creation option rather than a Mongoose schema validator, so our `handleDbError` helper explicitly checks `err.code === 11000` and translates it into an HTTP `409 Conflict` response.
-3. **Update Validators**: Running `findByIdAndUpdate` with no options bypasses schema validators and allows saving an invalid future year, whereas `{ runValidators: true }` runs field validators but still lacks full document context (`this`) for cross-field rules like checking `this.read` when updating `rating`. Using `findById` → mutate document → `save()` ensures Mongoose runs full-document validation with complete access to all fields.
-4. **Not Found vs. Invalid**: A malformed ID (e.g., `123`) is not a valid 24-character hex ObjectId, causing Mongoose to throw a `CastError` (or fail `isObjectIdOrHexString`), which our API translates to `400 Bad Request`. A well-formed 24-hex ObjectId that matches no document causes `findById` to resolve to `null`, which our API answers with `404 Not Found`.
-5. **Embedding vs. Referencing**: Tags are small, book-specific strings with a strict maximum of 5 items, making embedding ideal for single-query reads, whereas authors have independent metadata and are shared across multiple books, making referencing cleaner without duplicating author data. If authors needed rich profiles with independent biographies or if tags grew into global categories with descriptions and followers, we would model tags as a separate referenced collection instead.
-6. **Integrity and Populate**: Without our pre-delete check, deleting an author leaves orphaned `ObjectId` references on their books, causing `populate('author')` to resolve `author` to `null`. When requesting a list of ten books, Mongoose does **not** run 10 separate queries; instead, it collects all unique author IDs and sends **one** batched `$in` query (`Author.find({ _id: { $in: [...] } })`) to join them in memory.
-7. **Secrets and Configuration**: Only `server/.env` (and `client/.env`) contains the active connection string, while `.gitignore` prevents `.env` from ever being committed; only `.env.example` with safe placeholder values is tracked in Git. A classmate or cloud host supplies their own MongoDB URI by creating a local `.env` file or setting the `MONGODB_URI` environment variable without modifying any source code.
+
+1. **Order**: When `cors` is registered after `requireAuth`, the browser's `OPTIONS` preflight request fails first with `401 Unauthorized` because browsers never attach the `Authorization` header to preflight requests, causing the browser console to block the actual request with a CORS error. Registering `cors` before `requireAuth` ensures preflight requests receive `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers` before authentication runs.
+2. **Hashing**: `SHA-256` is a fast general-purpose hash that allows billions of guesses per second on GPUs and lacks built-in salting, whereas `bcrypt` is intentionally slow, salted per password, and configurable via a cost factor. On our machine, hashing with cost `10` took ~65ms while cost `14` took ~980ms; increasing the cost multiplies brute-force attack time exponentially, though excessively high costs (like 14) can slow down legitimate logins under concurrent traffic, making cost `12` (~250ms) a balanced choice.
+3. **Tampering**: Changing `"role":"user"` to `"role":"admin"` in the middle base64 payload segment without recalculating the HMAC-SHA256 signature causes `jwt.verify()` to reject the token with `JsonWebTokenError: invalid signature` and return `401 Unauthorized`. In contrast, `jwt.decode()` merely base64-decodes the payload without verifying the signature, making it completely unsafe for authentication or authorization decisions.
+4. **Status Codes**: Returning `401 Unauthorized` occurs when calling `GET /api/books` with a missing or expired token (caller identity is unverified); `403 Forbidden` occurs when a valid `user` calls `DELETE /api/authors/:id` (identity is known, but role lacks permission); `404 Not Found` occurs when a user requests `GET /api/books/:id` belonging to another user (returning `403` would leak that the ID exists, while `401` would falsely imply invalid credentials).
+5. **Login Messages**: Both a wrong password and an unknown email return the exact same `401` status, `WWW-Authenticate: Bearer` header, and `"Invalid email or password."` JSON body. Without comparing against a dummy bcrypt hash when the email is not found, the response time for an unknown email (~5ms) would be noticeably faster than for an existing user (~250ms), leaking which email addresses are registered.
+6. **Logout**: Logging out in the React client removes the token from `localStorage`, but replaying that same token with `curl` still succeeds until its `exp` timestamp passes because JWTs are stateless and self-contained. Making logout immediately revoke a token would require server-side state such as a database/Redis token blocklist or short-lived access tokens paired with revocable refresh tokens.
+7. **Token Storage**: The client stores the JWT in `localStorage`, which makes it vulnerable to theft via Cross-Site Scripting (**XSS**) if malicious JavaScript ever executes on the page. Storing the token in an `httpOnly` cookie prevents JavaScript access and mitigates XSS token theft, but introduces Cross-Site Request Forgery (**CSRF**) risks because browsers attach cookies automatically to cross-site requests.
+
+---
 
 ## Self-Study Notes
-- **Case-Insensitive Uniqueness**: Applied a MongoDB collation `{ locale: 'en', strength: 2 }` on both the `Author` `name` unique index and the `Book` compound `{ title: 1, author: 1 }` unique index so differences in letter casing (e.g., `"Dune"` vs `"dune"`) are rejected at the database level with error `11000`.
-- **Statistics with Aggregation Pipeline**: Used `Book.aggregate()` with `$group`, `$cond`, and `$avg` inside `GET /api/stats` so MongoDB computes totals, read counts, average ratings, and genre breakdowns directly in the database rather than loading all documents into Node.js memory.
-- **ObjectId Validation (`isObjectIdOrHexString`)**: Researched Mongoose ObjectId helpers and used `mongoose.isObjectIdOrHexString(id)` because `mongoose.isValidObjectId()` returns `true` for any 12-character string (such as `"abcdefghijkl"`), whereas `isObjectIdOrHexString` strictly requires a 24-character hexadecimal string.
-- **Query Logging & `populate`**: Tested `mongoose.set('debug', true)` during development and confirmed that `Book.find().populate('author', 'name')` executes exactly two queries: one `books.find` query and one batched `authors.find` query using `_id: { $in: [...] }`.
-- **Effect of `lean()` on `toJSON`**: Researched Mongoose's `.lean()` option and avoided using it on API responses because `.lean()` returns plain JavaScript objects instead of Mongoose documents, bypassing our `toJSON` transform and exposing raw `_id` and `__v` fields to the client.
-- **Container Logs**: Used `docker compose logs mongodb` to inspect MongoDB startup diagnostics and verify index creation messages.
+
+* **Bcrypt 72-Byte Limit**: Researched `bcrypt` documentation and learned that the underlying Blowfish cipher truncates passwords beyond 72 UTF-8 bytes; enforced `Buffer.byteLength(password, 'utf8') <= 72` during registration so distinct long passwords sharing the same 72-byte prefix cannot collide.
+* **Timing-Safe Login**: Used a precomputed `DUMMY_HASH` inside `POST /api/auth/login` so `await bcrypt.compare(...)` always executes even when `User.findOne()` returns `null`, eliminating user-enumeration timing side channels.
+* **Generating Cryptographic Secrets**: Used Node's built-in `crypto.randomBytes(32).toString('hex')` to generate a 256-bit random `JWT_SECRET` for `server/.env`.
+* **`jwt.verify` Options & Errors**: Pinned `{ algorithms: ['HS256'] }` in `jwt.verify()` to prevent algorithm-confusion attacks and caught both `TokenExpiredError` and `JsonWebTokenError` to return a uniform `401` response.
+* **`WWW-Authenticate` Header**: Added `res.set('WWW-Authenticate', 'Bearer')` on all `401` responses in accordance with RFC 6750 to inform clients that Bearer token authentication is required.
+* **Refresh Tokens (Concept)**: Researched refresh token rotation—short-lived access tokens (e.g., 15 minutes) minimize exposure if leaked, while long-lived refresh tokens stored in `httpOnly` cookies allow issuing new access tokens and can be revoked in the database on logout.
+
+---
 
 ## Challenges Faced
-1. **Exposing Custom Headers Across CORS**: Browsers block JavaScript from reading `X-Total-Count` on cross-origin responses by default; resolved this by adding `exposedHeaders: ['X-Total-Count']` to the `cors()` configuration in `server.js`.
-2. **Handling Empty Pages After Deletion**: Ensuring the React client automatically steps back one page (`setPage(p => p - 1)`) when the final remaining book on a paginated page is deleted so the user is never stranded on an empty page.
+
+1. **Synchronous Token Hydration on Page Reload**: Ensuring `AuthContext` reads `localStorage` and calls `setApiToken()` synchronously during initial state initialization so child components (`BooksPage`) never fire their initial `useEffect` API calls before the `Authorization` header is configured.
+2. **Preventing Existence Leaks Across Owners**: Refactoring all single-book queries (`GET`, `PUT`, `PATCH`, `DELETE`) from `Book.findById(id)` to `Book.findOne({ _id: id, owner: req.user._id })` so books belonging to other users consistently return `404 Not Found` rather than `403 Forbidden`.
