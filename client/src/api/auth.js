@@ -7,3 +7,7 @@ export function registerUser(email, password) {
 export function loginUser(email, password) {
   return apiRequest('/api/auth/login', { method: 'POST', body: { email, password } });
 }
+
+export function fetchCurrentUser(signal) {
+  return apiRequest('/api/me', { signal });
+}
